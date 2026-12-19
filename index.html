@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0f1412">
+<title>DartCam</title>
+<meta name="claude:search" content="Dart-scoreapp die met de telefooncamera automatisch pijlen op een dartbord herkent en de score telt. Je kalibreert het bord door op vier punten te tikken, daarna maakt de app live of per foto de score op voor 301 of 501 met double out. Donkere scorebord-stijl met spelerskaarten. Ook bekend als dart scorer, darts teller, autoscore.">
+<style>
+:root{--bg:#0f1412;--panel:#18201c;--line:#2a352f;--text:#eef3ef;--muted:#93a39a;--acc:#e8453c;--ok:#2fbf71;--gold:#f2c14e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+header{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--line)}
+h1{font-size:19px;margin:0;letter-spacing:.5px}
+h1 b{color:var(--acc)}
+main{max-width:900px;margin:0 auto;padding:10px}
+.stage{position:relative;background:#000;border-radius:12px;overflow:hidden;min-height:120px}
+canvas#view{display:block;width:100%;height:auto;touch-action:none}
+.status{position:absolute;left:8px;bottom:8px;background:rgba(0,0,0,.65);padding:4px 10px;border-radius:999px;font-size:13px}
+.empty-stage{padding:40px 16px;text-align:center;color:var(--muted)}
+.hint{color:var(--gold);font-size:15px;margin:8px 2px;min-height:1.4em}
+.players{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:10px 0}
+.player{background:var(--panel);border:2px solid var(--line);border-radius:12px;padding:10px}
+.player.active{border-color:var(--acc)}
+.player .name{color:var(--muted);font-size:14px}
+.player .score{font-size:46px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1}
+.player .avg{font-size:12px;color:var(--muted)}
+.turn{display:flex;gap:8px;margin:8px 0}
+.dart{flex:1;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px;text-align:center;font-size:21px;font-weight:600;min-height:54px}
+.dart.empty{color:var(--muted);font-weight:400;font-size:16px}
+.turninfo{text-align:center;color:var(--muted);font-size:14px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+button{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font:inherit;font-size:15px}
+button.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+button.on{background:var(--gold);border-color:var(--gold);color:#111}
+button:disabled{opacity:.4}
+details{background:var(--panel);border-radius:10px;padding:10px 12px;margin:8px 0}
+summary{cursor:pointer;font-weight:600}
+label{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:8px 0}
+input,select{font:inherit;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:6px}
+input[type=text]{flex:1;min-width:0}
+.small{color:var(--muted);font-size:13px}
+.msg{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#222c26;border:1px solid var(--line);padding:10px 18px;border-radius:12px;opacity:0;transition:opacity .3s;pointer-events:none;font-weight:600;z-index:9}
+.msg.show{opacity:1}
+#btnPhoto{display:none;font-size:18px;padding:14px 18px;flex:1 1 100%}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:10;padding:16px}
+.modal.show{display:flex}
+.modal .box{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;width:100%;max-width:360px}
+.modal input{width:100%;font-size:20px;margin:10px 0;padding:10px}
+.quick{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.quick button{padding:8px 10px;font-size:14px}
+</style>
+</head>
+<body>
+<header><h1>Dart<b>Cam</b></h1><span class="small" id="gameLabel"></span></header>
+<main>
+  <div class="stage">
+    <canvas id="view" width="640" height="360"></canvas>
+    <div class="empty-stage" id="emptyStage">Zet je telefoon vast op een statief, schuin naast het bord, en start de camera.</div>
+    <div class="status" id="status">Camera uit</div>
+  </div>
+  <div class="hint" id="hint"></div>
+
+  <div class="btns">
+    <button class="primary" id="btnPhoto">📷 Foto na elke pijl</button>
+    <button class="primary" id="btnCam">Start camera</button>
+    <button id="btnPhotoMode">Foto-modus</button>
+    <button id="btnCal" disabled>Kalibreer bord</button>
+    <button id="btnManual" disabled>Handmatig tikken</button>
+  </div>
+
+  <div class="turn" id="turn"></div>
+  <div class="turninfo" id="turninfo"></div>
+  <div class="players" id="players"></div>
+
+  <div class="btns">
+    <button id="btnUndo">Ongedaan maken</button>
+    <button id="btnNext">Volgende beurt</button>
+    <button id="btnRef" disabled>Bord is leeg (reset)</button>
+    <button id="btnNew">Nieuw spel</button>
+  </div>
+
+  <details>
+    <summary>Instellingen</summary>
+    <label>Spelers (komma's) <input type="text" id="setNames"></label>
+    <label>Startscore <select id="setStart"><option>301</option><option selected>501</option><option>701</option></select></label>
+    <label>Double out <input type="checkbox" id="setDbl" checked></label>
+    <label>Gevoeligheid <input type="range" id="setSens" min="1" max="5" step="1"></label>
+    <label>Punt van de pijl <select id="setTip">
+      <option value="auto">Automatisch (smalste uiteinde)</option>
+      <option value="low">Laagste punt in beeld</option>
+      <option value="high">Hoogste punt in beeld</option>
+    </select></label>
+    <label>Score uitspreken <input type="checkbox" id="setVoice"></label>
+    <p class="small">Tik op een pijl-vakje hierboven om een score te corrigeren (bv. T20, D16, 25, BULL, 0).</p>
+  </details>
+</main>
+<div class="msg" id="msg"></div>
+<input type="file" id="file" accept="image/*" capture="environment" hidden>
+<div class="modal" id="modal"><div class="box">
+  <div id="mTitle"></div>
+  <input type="text" id="mInput" autocomplete="off" autocapitalize="characters">
+  <div class="quick" id="mQuick"></div>
+  <div class="btns"><button class="primary" id="mOk">OK</button><button id="mCancel">Annuleer</button></div>
+</div></div>
+
+<script>
+"use strict";
+const SEG=[20,1,18,4,13,6,10,15,2,17,3,19,7,16,8,11,14,9,12,5];
+const R={bull:6.35,obull:15.9,tIn:99,tOut:107,dIn:162,dOut:170};
+const CAL_TARGETS=[[0,-R.dOut],[R.dOut,0],[0,R.dOut],[-R.dOut,0]];
+const CAL_TEXT=["de buitenrand van de dubbel-ring, midden in de 20 (boven)","de buitenrand van de dubbel-ring, midden in de 6 (rechts)","de buitenrand van de dubbel-ring, midden in de 3 (onder)","de buitenrand van de dubbel-ring, midden in de 11 (links)"];
+const $=id=>document.getElementById(id);
+
+const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+let cfg=Object.assign({start:501,dblOut:true,sens:3,tip:"auto",voice:false,names:["Speler 1","Speler 2"]},store.get("dartcam.cfg",{}));
+
+const video=document.createElement("video");video.playsInline=true;video.muted=true;video.setAttribute("playsinline","");
+const view=$("view"),vctx=view.getContext("2d");
+const PW=320;let PH=180;
+const proc=document.createElement("canvas");const pctx=proc.getContext("2d",{willReadFrequently:true});
+let H=null,Hinv=null,calPts=[],mode="off",cursor=null;
+let ref=null,prev=null,stable=0,mask=null,maskCount=1,camOn=false;
+let game;
+const photo=document.createElement("canvas");const phctx=photo.getContext("2d");
+let photoMode=false,srcEl=video;
+function srcReady(){return photoMode?photo.width>0:video.readyState>=2;}
+
+/* ---------- geometrie ---------- */
+function solve(A,b){const n=b.length;A=A.map((r,i)=>[...r,b[i]]);
+  for(let c=0;c<n;c++){let p=c;for(let r=c+1;r<n;r++)if(Math.abs(A[r][c])>Math.abs(A[p][c]))p=r;[A[c],A[p]]=[A[p],A[c]];
+    for(let r=0;r<n;r++)if(r!==c){const f=A[r][c]/A[c][c];for(let k=c;k<=n;k++)A[r][k]-=f*A[c][k];}}
+  return A.map((r,i)=>r[n]/r[i]);}
+function homography(src,dst){const A=[],b=[];
+  for(let i=0;i<4;i++){const[x,y]=src[i],[u,v]=dst[i];
+    A.push([x,y,1,0,0,0,-u*x,-u*y]);b.push(u);A.push([0,0,0,x,y,1,-v*x,-v*y]);b.push(v);}
+  return[...solve(A,b),1];}
+function apply(h,p){const x=p[0],y=p[1],w=h[6]*x+h[7]*y+h[8];return[(h[0]*x+h[1]*y+h[2])/w,(h[3]*x+h[4]*y+h[5])/w];}
+
+function scoreAt(x,y){const r=Math.hypot(x,y);
+  if(r<=R.bull)return{v:50,m:2,label:"BULL"};
+  if(r<=R.obull)return{v:25,m:1,label:"25"};
+  if(r>R.dOut)return{v:0,m:0,label:"Mis"};
+  const deg=(Math.atan2(x,-y)*180/Math.PI+360)%360;
+  const n=SEG[Math.floor((deg+9)/18)%20];
+  let m=1;if(r>=R.dIn)m=2;else if(r>=R.tIn&&r<=R.tOut)m=3;
+  return{v:n*m,m,label:(m===3?"T":m===2?"D":"")+n};}
+function parseScore(t){t=(t||"").trim().toUpperCase().replace(/\s+/g,"");
+  if(!t)return null;
+  if(t==="BULL"||t==="50"||t==="DB")return{v:50,m:2,label:"BULL"};
+  if(t==="25"||t==="SB")return{v:25,m:1,label:"25"};
+  if(t==="0"||t==="MIS"||t==="M")return{v:0,m:0,label:"Mis"};
+  const m=t.match(/^([TDS]?)(\d{1,2})$/);if(!m)return null;const n=+m[2];if(n<1||n>20)return null;
+  const mult=m[1]==="T"?3:m[1]==="D"?2:1;return{v:n*mult,m:mult,label:(mult===3?"T":mult===2?"D":"")+n};}
+
+/* ---------- camera ---------- */
+async function startCam(){
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}},audio:false});
+    video.srcObject=s;await video.play();
+    view.width=video.videoWidth;view.height=video.videoHeight;
+    PH=Math.round(PW*video.videoHeight/video.videoWidth);proc.width=PW;proc.height=PH;
+    camOn=true;$("emptyStage").style.display="none";$("btnCam").style.display="none";
+    $("btnCal").disabled=false;
+    const saved=store.get("dartcam.cal",null);
+    if(saved&&saved.w===view.width&&saved.h===view.height){calPts=saved.pts;finishCalib(true);}
+    else{startCalib();}
+    try{if(navigator.wakeLock)await navigator.wakeLock.request("screen");}catch(e){}
+    if(!drawing){drawing=true;requestAnimationFrame(draw);}setInterval(tick,120);
+  }catch(e){toast("Live camera niet beschikbaar – foto-modus aan");enablePhotoMode();}
+}
+/* ---------- foto-modus ---------- */
+let drawing=false;
+function enablePhotoMode(){photoMode=true;srcEl=photo;
+  $("btnCam").style.display="none";$("btnPhotoMode").style.display="none";$("btnPhoto").style.display="block";
+  $("emptyStage").textContent="Zet je telefoon vast (statief of houder) zodat hij niet beweegt, en maak een foto van het lege bord.";
+  setStatus("Foto-modus");updateHint();
+  if(!drawing){drawing=true;requestAnimationFrame(draw);}}
+$("btnPhotoMode").onclick=enablePhotoMode;
+$("btnPhoto").onclick=()=>{$("file").value="";$("file").click();};
+$("file").onchange=e=>{const f=e.target.files&&e.target.files[0];if(!f)return;
+  const url=URL.createObjectURL(f);const img=new Image();
+  img.onload=()=>{URL.revokeObjectURL(url);onPhoto(img);};
+  img.onerror=()=>toast("Foto kon niet worden geladen");img.src=url;};
+function onPhoto(img){
+  const sc=Math.min(1,1280/img.naturalWidth);const w=Math.round(img.naturalWidth*sc),h=Math.round(img.naturalHeight*sc);
+  const sizeChanged=photo.width!==w||photo.height!==h;
+  photo.width=w;photo.height=h;phctx.drawImage(img,0,0,w,h);
+  $("emptyStage").style.display="none";$("btnCal").disabled=false;
+  if(sizeChanged||view.width!==w){view.width=w;view.height=h;PH=Math.round(PW*h/w);proc.width=PW;proc.height=PH;H=Hinv=null;ref=null;
+    const saved=store.get("dartcam.cal",null);
+    if(saved&&saved.w===w&&saved.h===h){calPts=saved.pts;finishCalib(true);}else{startCalib();return;}}
+  if(!H||mode==="calib"){updateHint();return;}
+  const cur=grab();
+  if(!ref){ref=cur;toast("Leeg bord vastgelegd – gooi maar");updateHint();return;}
+  if(game.state!=="throw"){ref=cur;if(game.state!=="won"){nextTurn();toast("Volgende beurt");}return;}
+  const res=diffAligned(ref,cur);
+  const minDart=[60,45,30,22,16][cfg.sens-1];
+  if(res.count<minDart){toast("Geen nieuwe pijl gezien – tik op 'Handmatig' of op een pijl-vakje");return;}
+  if(res.count>maskCount*0.08){ref=cur;toast("Te veel verschil (bewogen?) – tik de punt handmatig aan");mode="manual";updateHint();updateButtons();return;}
+  const blob=largestBlob(dilate(res.mask));
+  if(blob.length<minDart){toast("Geen duidelijke pijl gevonden");return;}
+  const tp=findTip(blob);const p=[tp[0]*view.width/PW,tp[1]*view.height/PH];const b=apply(H,p);
+  ref=cur;addDart(scoreAt(b[0],b[1]),p,true);}
+function diffAligned(a,b){
+  let ma=0,mb=0;for(let i=0;i<a.length;i++)if(mask[i]){ma+=a[i];mb+=b[i];}const off=(mb-ma)/maskCount;
+  let best=[0,0],bestS=Infinity;
+  for(let dy=-6;dy<=6;dy++)for(let dx=-6;dx<=6;dx++){let s=0;
+    for(let y=8;y<PH-8;y+=2)for(let x=8;x<PW-8;x+=2){const i=y*PW+x;if(!mask[i])continue;s+=Math.abs(b[i]-off-a[(y+dy)*PW+x+dx]);}
+    if(s<bestS){bestS=s;best=[dx,dy];}}
+  const thr=[42,34,26,20,15][cfg.sens-1];const m=new Uint8Array(a.length);let count=0;
+  for(let y=7;y<PH-7;y++)for(let x=7;x<PW-7;x++){const i=y*PW+x;if(!mask[i])continue;
+    if(Math.abs(b[i]-off-a[(y+best[1])*PW+x+best[0]])>thr){m[i]=1;count++;}}
+  return{mask:m,count};}
+function startCalib(){mode="calib";calPts=[];H=Hinv=null;updateHint();updateButtons();}
+function finishCalib(silent){
+  H=homography(calPts,CAL_TARGETS);Hinv=homography(CAL_TARGETS,calPts);
+  buildMask();store.set("dartcam.cal",{w:view.width,h:view.height,pts:calPts});
+  mode="run";ref=null;prev=null;stable=0;
+  if(photoMode&&!silent){ref=grab();toast("Bord gekalibreerd – deze foto geldt als leeg bord");}
+  if(!silent&&!photoMode)toast("Bord gekalibreerd");updateHint();updateButtons();}
+function buildMask(){mask=new Uint8Array(PW*PH);maskCount=0;const sx=view.width/PW,sy=view.height/PH;
+  for(let y=0;y<PH;y++)for(let x=0;x<PW;x++){const b=apply(H,[(x+.5)*sx,(y+.5)*sy]);
+    if(Math.hypot(b[0],b[1])<R.dOut*1.5){mask[y*PW+x]=1;maskCount++;}}
+  maskCount=Math.max(maskCount,1);}
+
+/* ---------- detectie ---------- */
+function grab(){pctx.drawImage(srcEl,0,0,PW,PH);const d=pctx.getImageData(0,0,PW,PH).data;const g=new Uint8Array(PW*PH);
+  for(let i=0,j=0;j<g.length;i+=4,j++)g[j]=(d[i]*77+d[i+1]*150+d[i+2]*29)>>8;return g;}
+function tick(){
+  if(!camOn||mode!=="run"||!H||video.readyState<2)return;
+  const cur=grab();
+  if(!prev){prev=cur;return;}
+  let motion=0;for(let i=0;i<cur.length;i++)if(mask[i]&&Math.abs(cur[i]-prev[i])>25)motion++;
+  prev=cur;
+  const stillLimit=8+maskCount*0.002;
+  stable=motion<stillLimit?stable+1:0;
+  if(stable<3){setStatus(motion>maskCount*0.02?"Beweging…":"Wachten tot het beeld stilstaat");return;}
+  if(!ref){ref=cur;setStatus(game.state==="throw"?"Klaar – gooi maar":"Haal de pijlen weg");return;}
+  const thr=[42,34,26,20,15][cfg.sens-1];
+  const dm=new Uint8Array(cur.length);let count=0;
+  for(let i=0;i<cur.length;i++)if(mask[i]&&Math.abs(cur[i]-ref[i])>thr){dm[i]=1;count++;}
+  const minDart=[60,45,30,22,16][cfg.sens-1];
+  if(count<minDart){setStatus(game.state==="throw"?"Klaar – gooi maar":"Haal de pijlen weg");return;}
+  if(game.state!=="throw"){ref=cur;if(game.state!=="won"){nextTurn();toast("Pijlen weggehaald – volgende beurt");}return;}
+  if(count>maskCount*0.06){ref=cur;setStatus("Grote verandering – referentie vernieuwd");return;}
+  const blob=largestBlob(dilate(dm));
+  if(blob.length<minDart){ref=cur;return;}
+  const tp=findTip(blob);const p=[tp[0]*view.width/PW,tp[1]*view.height/PH];
+  const b=apply(H,p);ref=cur;
+  addDart(scoreAt(b[0],b[1]),p,true);
+}
+function dilate(m){const o=new Uint8Array(m.length);
+  for(let y=0;y<PH;y++)for(let x=0;x<PW;x++){if(!m[y*PW+x])continue;
+    for(let dy=-1;dy<=1;dy++){const ny=y+dy;if(ny<0||ny>=PH)continue;for(let dx=-1;dx<=1;dx++){const nx=x+dx;if(nx>=0&&nx<PW)o[ny*PW+nx]=1;}}}
+  return o;}
+function largestBlob(m){const seen=new Uint8Array(m.length);let best=[];const st=[];
+  for(let i=0;i<m.length;i++){if(!m[i]||seen[i])continue;const pts=[];st.push(i);seen[i]=1;
+    while(st.length){const k=st.pop();pts.push(k);const x=k%PW,y=(k/PW)|0;
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const nx=x+dx,ny=y+dy;if(nx<0||ny<0||nx>=PW||ny>=PH)continue;
+        const n=ny*PW+nx;if(m[n]&&!seen[n]){seen[n]=1;st.push(n);}}}
+    if(pts.length>best.length)best=pts;}
+  return best;}
+function findTip(idx){
+  const P=idx.map(k=>[k%PW,(k/PW)|0]);const n=P.length;
+  if(cfg.tip==="low"){let b=P[0];for(const p of P)if(p[1]>b[1])b=p;return b;}
+  if(cfg.tip==="high"){let b=P[0];for(const p of P)if(p[1]<b[1])b=p;return b;}
+  let mx=0,my=0;for(const p of P){mx+=p[0];my+=p[1];}mx/=n;my/=n;
+  let sxx=0,syy=0,sxy=0;for(const p of P){const dx=p[0]-mx,dy=p[1]-my;sxx+=dx*dx;syy+=dy*dy;sxy+=dx*dy;}
+  const a=.5*Math.atan2(2*sxy,sxx-syy),ex=Math.cos(a),ey=Math.sin(a);
+  let tmin=1e9,tmax=-1e9;const T=P.map(p=>{const t=(p[0]-mx)*ex+(p[1]-my)*ey;if(t<tmin)tmin=t;if(t>tmax)tmax=t;return t;});
+  const L=tmax-tmin;if(L<6)return[mx,my];
+  const width=(lo,hi)=>{let lo2=1e9,hi2=-1e9;P.forEach((p,i)=>{if(T[i]>=lo&&T[i]<=hi){const s=-(p[0]-mx)*ey+(p[1]-my)*ex;if(s<lo2)lo2=s;if(s>hi2)hi2=s;}});return hi2-lo2;};
+  const atMin=width(tmin,tmin+.25*L)<=width(tmax-.25*L,tmax);
+  let sx=0,sy=0,c=0;P.forEach((p,i)=>{if(atMin?T[i]<=tmin+.04*L:T[i]>=tmax-.04*L){sx+=p[0];sy+=p[1];c++;}});
+  return c?[sx/c,sy/c]:[mx,my];}
+
+/* ---------- tekenen ---------- */
+function draw(){
+  if(srcReady()){
+    vctx.drawImage(srcEl,0,0,view.width,view.height);
+    const lw=Math.max(1,view.width/Math.max(view.clientWidth,1));
+    if(Hinv)drawBoard(lw);
+    calPts.forEach((p,i)=>{if(mode==="calib")dot(p,"#f2c14e",String(i+1),lw);});
+    game.turn.forEach(d=>{if(d.pos)dot(d.pos,"#2fbf71",d.label,lw);});
+    if(cursor&&(mode==="calib"||mode==="manual"))loupe(lw);
+  }
+  requestAnimationFrame(draw);}
+function ring(r,lw,col){vctx.beginPath();for(let i=0;i<=72;i++){const a=i/72*Math.PI*2;const p=apply(Hinv,[Math.sin(a)*r,-Math.cos(a)*r]);i?vctx.lineTo(p[0],p[1]):vctx.moveTo(p[0],p[1]);}
+  vctx.strokeStyle=col;vctx.lineWidth=lw*1.5;vctx.stroke();}
+function drawBoard(lw){const col="rgba(255,255,255,.55)";
+  [R.bull,R.obull,R.tIn,R.tOut,R.dIn,R.dOut].forEach(r=>ring(r,lw,col));
+  vctx.beginPath();for(let i=0;i<20;i++){const a=(i*18+9)*Math.PI/180;const p1=apply(Hinv,[Math.sin(a)*R.obull,-Math.cos(a)*R.obull]),p2=apply(Hinv,[Math.sin(a)*R.dOut,-Math.cos(a)*R.dOut]);vctx.moveTo(p1[0],p1[1]);vctx.lineTo(p2[0],p2[1]);}
+  vctx.strokeStyle=col;vctx.lineWidth=lw;vctx.stroke();
+  const t=apply(Hinv,[0,-R.dOut-22]);vctx.fillStyle="#f2c14e";vctx.font=`bold ${14*lw}px system-ui`;vctx.textAlign="center";vctx.textBaseline="middle";vctx.fillText("20",t[0],t[1]);}
+function dot(p,col,label,lw){vctx.beginPath();vctx.arc(p[0],p[1],6*lw,0,Math.PI*2);vctx.fillStyle=col;vctx.fill();vctx.lineWidth=2*lw;vctx.strokeStyle="#000";vctx.stroke();
+  if(label){vctx.font=`bold ${13*lw}px system-ui`;vctx.textAlign="left";vctx.textBaseline="middle";vctx.lineWidth=3*lw;vctx.strokeText(label,p[0]+9*lw,p[1]);vctx.fillStyle="#fff";vctx.fillText(label,p[0]+9*lw,p[1]);}}
+function loupe(lw){const size=Math.round(view.width*.32),zoom=3,src=size/zoom;const x0=cursor[0]>view.width/2?8*lw:view.width-size-8*lw,y0=8*lw;
+  vctx.save();vctx.beginPath();vctx.rect(x0,y0,size,size);vctx.clip();
+  vctx.drawImage(srcEl,cursor[0]-src/2,cursor[1]-src/2,src,src,x0,y0,size,size);vctx.restore();
+  vctx.strokeStyle="#f2c14e";vctx.lineWidth=2*lw;vctx.strokeRect(x0,y0,size,size);
+  const cx=x0+size/2,cy=y0+size/2;vctx.beginPath();vctx.moveTo(cx-14*lw,cy);vctx.lineTo(cx+14*lw,cy);vctx.moveTo(cx,cy-14*lw);vctx.lineTo(cx,cy+14*lw);vctx.stroke();}
+
+/* ---------- invoer ---------- */
+function toCanvas(e){const r=view.getBoundingClientRect();return[(e.clientX-r.left)*view.width/r.width,(e.clientY-r.top)*view.height/r.height];}
+view.addEventListener("pointerdown",e=>{if(mode==="calib"||mode==="manual"){cursor=toCanvas(e);try{view.setPointerCapture(e.pointerId)}catch(_){}}});
+view.addEventListener("pointermove",e=>{if(cursor)cursor=toCanvas(e);});
+view.addEventListener("pointerup",()=>{if(!cursor)return;const p=cursor;cursor=null;
+  if(mode==="calib"){calPts.push(p);if(calPts.length===4)finishCalib();else updateHint();}
+  else if(mode==="manual"&&H){const b=apply(H,p);addDart(scoreAt(b[0],b[1]),p,false);ref=photoMode?grab():null;}});
+view.addEventListener("pointercancel",()=>{cursor=null;});
+
+/* ---------- spel ---------- */
+function newGame(){const names=cfg.names.length?cfg.names:["Speler 1"];
+  game={players:names.map(n=>({name:n,score:cfg.start,darts:0,pts:0})),cur:0,turn:[],turnStart:cfg.start,state:"throw",history:[]};
+  ref=null;render();}
+function evalTurn(){const p=game.players[game.cur];let s=game.turnStart,state="throw";
+  for(const d of game.turn){const r=s-d.v;
+    if(r<0||(cfg.dblOut&&r===1)||(r===0&&cfg.dblOut&&d.m!==2)){state="bust";s=game.turnStart;break;}
+    s=r;if(r===0){state="won";break;}}
+  if(state==="throw"&&game.turn.length>=3)state="done";
+  p.score=s;game.state=state;}
+function addDart(s,pos,auto){
+  if(game.state!=="throw"){toast("Beurt is klaar – haal de pijlen weg");return;}
+  game.turn.push(Object.assign({},s,{pos,auto}));evalTurn();
+  const p=game.players[game.cur];
+  if(game.state==="bust"){toast("Bust!");speak("bust");}
+  else if(game.state==="won"){toast(p.name+" wint! 🎯");speak(p.name+" wint");}
+  else{speak(sayLabel(s.label));if(game.state==="done"){const tot=game.turnStart-p.score;setTimeout(()=>speak(String(tot)),900);toast("Beurt: "+tot+" – haal de pijlen weg");}}
+  if(navigator.vibrate)navigator.vibrate(40);
+  render();}
+function sayLabel(l){if(l==="BULL")return"bull";if(l==="Mis")return"mis";return l.replace(/^T/,"triple ").replace(/^D/,"dubbel ");}
+function nextTurn(){if(game.state==="won")return;const p=game.players[game.cur];
+  game.history.push({cur:game.cur,turnStart:game.turnStart,turn:game.turn,state:game.state});
+  p.darts+=3;
+  p.pts+=game.turnStart-p.score;
+  game.cur=(game.cur+1)%game.players.length;game.turnStart=game.players[game.cur].score;game.turn=[];game.state="throw";render();}
+function undo(){
+  if(game.turn.length){game.turn.pop();evalTurn();render();return;}
+  const h=game.history.pop();if(!h){toast("Niets om ongedaan te maken");return;}
+  const cp=game.players[h.cur];cp.darts-=3;cp.pts-=h.turnStart-(h.state==="bust"?h.turnStart:scoreAfter(h));
+  game.cur=h.cur;game.turnStart=h.turnStart;game.turn=h.turn.slice(0,-1);evalTurn();ref=null;render();}
+function scoreAfter(h){let s=h.turnStart;for(const d of h.turn){const r=s-d.v;if(r<0||(cfg.dblOut&&r===1)||(r===0&&cfg.dblOut&&d.m!==2))return h.turnStart;s=r;if(r===0)break;}return s;}
+function ask(title,val,cb){$("mTitle").textContent=title;$("mInput").value=val||"";$("modal").classList.add("show");
+  const q=$("mQuick");q.innerHTML="";["T20","T19","20","D16","D20","25","BULL","0"].forEach(t=>{const b=document.createElement("button");b.textContent=t;b.onclick=()=>{close();cb(t);};q.appendChild(b);});
+  const close=()=>$("modal").classList.remove("show");
+  $("mOk").onclick=()=>{close();cb($("mInput").value);};$("mCancel").onclick=close;
+  setTimeout(()=>$("mInput").focus(),50);}
+function editDart(i){
+  if(i>=game.turn.length){if(game.state!=="throw")return;
+    ask("Score voor pijl "+(game.turn.length+1)+" (bv. T20, D16, 25, BULL, 0):","",v=>{const s=parseScore(v);if(s){addDart(s,null,false);ref=null;if(photoMode)ref=photo.width&&H?grab():null;}else if(v)toast("Onbekende score");});return;}
+  const d=game.turn[i];
+  ask("Corrigeer pijl "+(i+1)+" (nu "+d.label+"):",d.label,v=>{const s=parseScore(v);if(!s){if(v)toast("Onbekende score");return;}
+    game.turn[i]=Object.assign({},s,{pos:d.pos});game.state="throw";evalTurn();render();});}
+
+/* ---------- UI ---------- */
+function render(){
+  const t=$("turn");t.innerHTML="";
+  for(let i=0;i<3;i++){const d=game.turn[i];const el=document.createElement("div");el.className="dart"+(d?"":" empty");el.textContent=d?d.label:"Pijl "+(i+1);el.onclick=()=>editDart(i);t.appendChild(el);}
+  const p=game.players[game.cur];const tot=game.turn.reduce((a,d)=>a+d.v,0);
+  $("turninfo").textContent=game.state==="bust"?"BUST – score blijft "+game.turnStart:game.state==="won"?"🎯 "+p.name+" heeft gewonnen!":game.turn.length?"Deze beurt: "+tot:"Aan de beurt: "+p.name;
+  const pl=$("players");pl.innerHTML="";
+  game.players.forEach((q,i)=>{const el=document.createElement("div");el.className="player"+(i===game.cur?" active":"");
+    const avg=q.darts?(q.pts/q.darts*3).toFixed(1):"–";
+    el.innerHTML=`<div class="name"></div><div class="score">${q.score}</div><div class="avg">Gem. (3 pijlen): ${avg}</div>`;el.querySelector(".name").textContent=q.name;pl.appendChild(el);});
+  $("gameLabel").textContent=cfg.start+(cfg.dblOut?" · double out":"");
+  $("btnNext").textContent=game.state==="won"?"Nieuw spel":"Volgende beurt";
+  updateHint();}
+function updateHint(){const h=$("hint");
+  if(mode==="calib")h.textContent="Kalibratie "+(calPts.length+1)+"/4: tik op "+CAL_TEXT[calPts.length]+". Houd je vinger vast en schuif voor precisie.";
+  else if(mode==="manual")h.textContent="Handmatig: tik in het beeld op de punt van de pijl.";
+  else if(photoMode&&!photo.width)h.textContent="Maak eerst een foto van het lege bord.";
+  else if(photoMode&&game&&game.state!=="throw"&&game.state!=="won")h.textContent="Haal de pijlen weg en maak een foto van het lege bord.";
+  else if(photoMode&&H)h.textContent="Gooi één pijl en maak dan een foto. Laat de telefoon op dezelfde plek staan.";
+  else if(camOn&&game&&game.state!=="throw"&&game.state!=="won")h.textContent="Haal de pijlen weg – de volgende beurt start vanzelf.";
+  else h.textContent="";}
+function updateButtons(){$("btnManual").disabled=!H;$("btnRef").disabled=!H;
+  $("btnManual").classList.toggle("on",mode==="manual");$("btnCal").classList.toggle("on",mode==="calib");}
+function setStatus(s){$("status").textContent=s;}
+let toastT;function toast(s){const m=$("msg");m.textContent=s;m.classList.add("show");clearTimeout(toastT);toastT=setTimeout(()=>m.classList.remove("show"),2200);}
+function speak(s){if(!cfg.voice||!window.speechSynthesis)return;try{const u=new SpeechSynthesisUtterance(s);u.lang="nl-NL";speechSynthesis.cancel();speechSynthesis.speak(u);}catch(e){}}
+
+$("btnCam").onclick=startCam;
+$("btnCal").onclick=()=>{if(mode==="calib"&&H){mode="run";}else startCalib();updateHint();updateButtons();};
+$("btnManual").onclick=()=>{mode=mode==="manual"?"run":"manual";ref=null;updateHint();updateButtons();};
+$("btnUndo").onclick=undo;
+$("btnNext").onclick=()=>{if(game.state==="won")newGame();else nextTurn();ref=null;};
+$("btnRef").onclick=()=>{ref=null;prev=null;stable=0;if(game.state!=="throw"&&game.state!=="won")nextTurn();toast("Leeg bord vastgelegd");};
+let newArmed=0;$("btnNew").onclick=()=>{if(Date.now()-newArmed<3000){newGame();toast("Nieuw spel");newArmed=0;}else{newArmed=Date.now();toast("Tik nog een keer voor een nieuw spel");}};
+
+function bindSettings(){
+  $("setNames").value=cfg.names.join(", ");$("setStart").value=String(cfg.start);$("setDbl").checked=cfg.dblOut;
+  $("setSens").value=cfg.sens;$("setTip").value=cfg.tip;$("setVoice").checked=cfg.voice;
+  const save=()=>store.set("dartcam.cfg",cfg);
+  $("setNames").onchange=e=>{cfg.names=e.target.value.split(",").map(s=>s.trim()).filter(Boolean).slice(0,6);save();newGame();};
+  $("setStart").onchange=e=>{cfg.start=+e.target.value;save();newGame();};
+  $("setDbl").onchange=e=>{cfg.dblOut=e.target.checked;save();evalTurn();render();};
+  $("setSens").oninput=e=>{cfg.sens=+e.target.value;save();};
+  $("setTip").onchange=e=>{cfg.tip=e.target.value;save();};
+  $("setVoice").onchange=e=>{cfg.voice=e.target.checked;save();if(cfg.voice)speak("spraak aan");};
+}
+bindSettings();newGame();
+</script>
+</body>
+</html>
