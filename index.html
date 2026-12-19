@@ -65,7 +65,7 @@ input[type=text]{flex:1;min-width:0}
     <button class="primary" id="btnPhoto">📷 Foto na elke pijl</button>
     <button class="primary" id="btnCam">Start camera</button>
     <button id="btnPhotoMode">Foto-modus</button>
-    <button id="btnCal" disabled>Kalibreer bord</button>
+    <button id="btnCal" disabled>Opnieuw kalibreren</button>
     <button id="btnManual" disabled>Handmatig tikken</button>
   </div>
 
@@ -135,6 +135,15 @@ function homography(src,dst){const A=[],b=[];
   for(let i=0;i<4;i++){const[x,y]=src[i],[u,v]=dst[i];
     A.push([x,y,1,0,0,0,-u*x,-u*y]);b.push(u);A.push([0,0,0,x,y,1,-v*x,-v*y]);b.push(v);}
   return[...solve(A,b),1];}
+function wOf(h,p){return h[6]*p[0]+h[7]*p[1]+h[8];}
+function validCal(pts){if(pts.length!==4)return false;
+  for(let i=0;i<4;i++){const a=pts[i],b=pts[(i+1)%4],c=pts[(i+2)%4];
+    const cr=(b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0]);if(cr<=0)return false;}
+  const minD=Math.min(view.width,view.height)*0.08;
+  for(let i=0;i<4;i++)for(let j=i+1;j<4;j++)if(Math.hypot(pts[i][0]-pts[j][0],pts[i][1]-pts[j][1])<minD)return false;
+  const h=homography(CAL_TARGETS,pts);
+  for(let k=0;k<36;k++){const a=k/36*Math.PI*2;if(wOf(h,[Math.sin(a)*R.dOut*1.6,-Math.cos(a)*R.dOut*1.6])<=0)return false;}
+  return true;}
 function apply(h,p){const x=p[0],y=p[1],w=h[6]*x+h[7]*y+h[8];return[(h[0]*x+h[1]*y+h[2])/w,(h[3]*x+h[4]*y+h[5])/w];}
 
 function scoreAt(x,y){const r=Math.hypot(x,y);
@@ -214,6 +223,9 @@ function diffAligned(a,b){
   return{mask:m,count};}
 function startCalib(){mode="calib";calPts=[];H=Hinv=null;updateHint();updateButtons();}
 function finishCalib(silent){
+  if(!validCal(calPts)){
+    if(silent){store.set("dartcam.cal",null);startCalib();return;}
+    calPts=[];H=Hinv=null;mode="calib";toast("Kalibratie klopt niet – begin opnieuw bij de 20");updateHint();updateButtons();return;}
   H=homography(calPts,CAL_TARGETS);Hinv=homography(CAL_TARGETS,calPts);
   buildMask();store.set("dartcam.cal",{w:view.width,h:view.height,pts:calPts});
   mode="run";ref=null;prev=null;stable=0;
@@ -281,12 +293,12 @@ function draw(){
     vctx.drawImage(srcEl,0,0,view.width,view.height);
     const lw=Math.max(1,view.width/Math.max(view.clientWidth,1));
     if(Hinv)drawBoard(lw);
-    calPts.forEach((p,i)=>{if(mode==="calib")dot(p,"#f2c14e",String(i+1),lw);});
+    calPts.forEach((p,i)=>{if(mode==="calib"||(mode==="run"&&H))dot(p,mode==="calib"?"#f2c14e":"rgba(242,193,78,.7)",String(i+1),lw);});
     game.turn.forEach(d=>{if(d.pos)dot(d.pos,"#2fbf71",d.label,lw);});
-    if(cursor&&(mode==="calib"||mode==="manual"))loupe(lw);
+    if(cursor&&(mode==="calib"||mode==="manual"||dragIdx>=0))loupe(lw);
   }
   requestAnimationFrame(draw);}
-function ring(r,lw,col){vctx.beginPath();for(let i=0;i<=72;i++){const a=i/72*Math.PI*2;const p=apply(Hinv,[Math.sin(a)*r,-Math.cos(a)*r]);i?vctx.lineTo(p[0],p[1]):vctx.moveTo(p[0],p[1]);}
+function ring(r,lw,col){vctx.beginPath();let pen=false;for(let i=0;i<=72;i++){const a=i/72*Math.PI*2,q=[Math.sin(a)*r,-Math.cos(a)*r];if(wOf(Hinv,q)<=0){pen=false;continue;}const p=apply(Hinv,q);pen?vctx.lineTo(p[0],p[1]):vctx.moveTo(p[0],p[1]);pen=true;}
   vctx.strokeStyle=col;vctx.lineWidth=lw*1.5;vctx.stroke();}
 function drawBoard(lw){const col="rgba(255,255,255,.55)";
   [R.bull,R.obull,R.tIn,R.tOut,R.dIn,R.dOut].forEach(r=>ring(r,lw,col));
@@ -303,12 +315,21 @@ function loupe(lw){const size=Math.round(view.width*.32),zoom=3,src=size/zoom;co
 
 /* ---------- invoer ---------- */
 function toCanvas(e){const r=view.getBoundingClientRect();return[(e.clientX-r.left)*view.width/r.width,(e.clientY-r.top)*view.height/r.height];}
-view.addEventListener("pointerdown",e=>{if(mode==="calib"||mode==="manual"){cursor=toCanvas(e);try{view.setPointerCapture(e.pointerId)}catch(_){}}});
-view.addEventListener("pointermove",e=>{if(cursor)cursor=toCanvas(e);});
+let dragIdx=-1;
+view.addEventListener("pointerdown",e=>{const p=toCanvas(e);
+  if(mode==="run"&&H){const lw=view.width/Math.max(view.clientWidth,1);let best=-1,bd=28*lw;
+    calPts.forEach((c,i)=>{const d=Math.hypot(c[0]-p[0],c[1]-p[1]);if(d<bd){bd=d;best=i;}});
+    if(best>=0){dragIdx=best;cursor=p;try{view.setPointerCapture(e.pointerId)}catch(_){}}return;}
+  if(mode==="calib"||mode==="manual"){cursor=p;try{view.setPointerCapture(e.pointerId)}catch(_){}}});
+view.addEventListener("pointermove",e=>{if(!cursor)return;cursor=toCanvas(e);if(dragIdx>=0)calPts[dragIdx]=cursor;});
 view.addEventListener("pointerup",()=>{if(!cursor)return;const p=cursor;cursor=null;
+  if(dragIdx>=0){const old=store.get("dartcam.cal",null);calPts[dragIdx]=p;dragIdx=-1;
+    if(validCal(calPts)){H=homography(calPts,CAL_TARGETS);Hinv=homography(CAL_TARGETS,calPts);buildMask();store.set("dartcam.cal",{w:view.width,h:view.height,pts:calPts});ref=null;toast("Punt verschoven");}
+    else if(old&&old.pts){calPts=old.pts;toast("Zo klopt het niet – punt teruggezet");}
+    return;}
   if(mode==="calib"){calPts.push(p);if(calPts.length===4)finishCalib();else updateHint();}
   else if(mode==="manual"&&H){const b=apply(H,p);addDart(scoreAt(b[0],b[1]),p,false);ref=photoMode?grab():null;}});
-view.addEventListener("pointercancel",()=>{cursor=null;});
+view.addEventListener("pointercancel",()=>{cursor=null;if(dragIdx>=0){const old=store.get("dartcam.cal",null);if(old&&old.pts)calPts=old.pts;dragIdx=-1;}});
 
 /* ---------- spel ---------- */
 function newGame(){const names=cfg.names.length?cfg.names:["Speler 1"];
@@ -336,6 +357,7 @@ function nextTurn(){if(game.state==="won")return;const p=game.players[game.cur];
   p.pts+=game.turnStart-p.score;
   game.cur=(game.cur+1)%game.players.length;game.turnStart=game.players[game.cur].score;game.turn=[];game.state="throw";render();}
 function undo(){
+  if(mode==="calib"){if(calPts.length){calPts.pop();updateHint();}else toast("Nog geen punt getikt");return;}
   if(game.turn.length){game.turn.pop();evalTurn();render();return;}
   const h=game.history.pop();if(!h){toast("Niets om ongedaan te maken");return;}
   const cp=game.players[h.cur];cp.darts-=3;cp.pts-=h.turnStart-(h.state==="bust"?h.turnStart:scoreAfter(h));
@@ -367,7 +389,8 @@ function render(){
   $("btnNext").textContent=game.state==="won"?"Nieuw spel":"Volgende beurt";
   updateHint();}
 function updateHint(){const h=$("hint");
-  if(mode==="calib")h.textContent="Kalibratie "+(calPts.length+1)+"/4: tik op "+CAL_TEXT[calPts.length]+". Houd je vinger vast en schuif voor precisie.";
+  if(mode==="calib")h.textContent="Kalibratie "+(calPts.length+1)+"/4: tik op "+CAL_TEXT[calPts.length]+". Houd je vinger vast en schuif voor precisie. Fout getikt? Tik op 'Ongedaan maken'.";
+  else if(mode==="run"&&H&&!game.turn.length&&game.state==="throw"&&!photoMode)h.textContent="Liggen de witte lijnen niet goed op het bord? Sleep de gele bolletjes 1–4 naar de juiste plek.";
   else if(mode==="manual")h.textContent="Handmatig: tik in het beeld op de punt van de pijl.";
   else if(photoMode&&!photo.width)h.textContent="Maak eerst een foto van het lege bord.";
   else if(photoMode&&game&&game.state!=="throw"&&game.state!=="won")h.textContent="Haal de pijlen weg en maak een foto van het lege bord.";
